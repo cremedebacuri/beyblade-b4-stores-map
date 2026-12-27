@@ -504,6 +504,8 @@ function bind() {
   };
   $('search').onkeydown = (e) => {
     if (e.key === 'Enter' && !e.isComposing) {
+      // Focus moves to Back. Prevent this same Enter from activating it.
+      e.preventDefault();
       $('search').blur();
       if (results.length === 1) select(results[0]);
       else if (results.length) mobile(false);
