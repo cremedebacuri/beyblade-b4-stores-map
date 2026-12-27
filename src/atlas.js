@@ -45,7 +45,7 @@ export function baseMap(shapes) {
       grid.moveTo(-50000, v);
       grid.lineTo(50000, v);
     }
-    draw(grid, null, '#87b7c464', 0.75);
+    draw(grid, null, '#87b7c435', 0.75);
     draw(paths.context, '#dfe9de', '#a7c4bf', 0.8);
     draw(paths.japan, '#f8f7e8', '#89afa9', 1.1);
     draw(paths.prefectures, null, '#a2b4ab', 0.7);

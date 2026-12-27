@@ -1,3 +1,4 @@
+import { streetMap } from './streets.js';
 import { icon } from './icons.js';
 import { baseMap } from './atlas.js';
 import { groupStores, regions, prefecture, distance, s1 } from './stores.js';
@@ -27,34 +28,12 @@ export function createMap(atlas, hooks) {
     fadeAnimation: false,
   });
   baseMap(atlas).addTo(map);
-  const detail = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
-    minZoom: 8,
-    maxZoom: 18,
-    bounds: [
-      [20, 122],
-      [46, 154],
-    ],
-    noWrap: true,
-    updateWhenIdle: true,
-    keepBuffer: 1,
+  const detail = streetMap(map, (missing) => {
+    $('notice').hidden = !missing;
   });
-  let failed = false;
-  detail
-    .on('tileerror', () => {
-      // Offshore tiles can be missing even while the map is healthy.
-      failed = true;
-    })
-    .on('loading', () => {
-      failed = false;
-    })
-    .on('load', () => {
-      const unavailable = failed && !detail.getContainer()?.querySelector('.leaflet-tile-loaded');
-      $('notice').hidden = !unavailable || map.getZoom() < 7.5;
-    });
-  detail.addTo(map);
   $('retry').onclick = () => {
     $('notice').hidden = true;
-    detail.redraw();
+    detail.retry();
   };
   const markers = L.layerGroup().addTo(map);
   const deco = L.layerGroup().addTo(map);
@@ -96,10 +75,6 @@ export function createMap(atlas, hooks) {
     if (zoom > 4.3 && size().y > 480) {
       label([39.9, 134.1], t('seaJapan'), 'sea');
       label([31.35, 143.5], t('pacific'), 'sea');
-      if (size().x > 660) {
-        label([37.35, 127.8], t('korea'), 'land');
-        label([42.3, 126], t('china'), 'land');
-      }
     }
     if (zoom >= 6.35 && size().x > 560) {
       for (const [, ja, en, lat, lng] of regions) label([lat + 0.57, lng], jp ? ja : en, 'land');
@@ -158,8 +133,9 @@ export function createMap(atlas, hooks) {
       (g) => overview || renderedBounds.contains(map.unproject(L.point(g.x, g.y), z))
     );
     const from = (g) => map.unproject(L.point(g.x, g.y), z);
-    const diameter = small ? 42 : 54;
-    if (overview) spread(groups, diameter + (small ? 13 : 12));
+    const compact = overview && size().y < 500;
+    const diameter = compact ? 36 : small ? 42 : 54;
+    if (overview) spread(groups, diameter + (compact ? 10 : small ? 13 : 12));
     markers.clearLayers();
     pinById.clear();
     labels(z);
@@ -192,7 +168,7 @@ export function createMap(atlas, hooks) {
       const pin = document.createElement('span');
       pin.className = one
         ? 'pin ' + first.type + (s1(first) ? ' supports' : '')
-        : 'group' + (overview ? ' regional' : '');
+        : 'group' + (overview ? ' regional' : '') + (compact ? ' compact' : '');
       pin.style.setProperty('--ratio', ratio + '%');
       if (one) {
         pin.innerHTML = '<i></i>';
@@ -244,12 +220,14 @@ export function createMap(atlas, hooks) {
           break;
         }
       }
-      if (overview && Math.hypot(x - group.ox, y - group.oy) > px / 2) {
+      if (overview && Math.hypot(x - group.ox, y - group.oy) > px / 2 + 10) {
         const anchor = from({ x: group.ox, y: group.oy });
         L.polyline([anchor, from(group)], { weight: 1.6, color: '#30435c', interactive: false }).addTo(
           markers
         );
-        L.circleMarker(anchor, { radius: 2.5, color: '#30435c', interactive: false }).addTo(markers);
+        L.circleMarker(anchor, { radius: 1.5, weight: 1, color: '#30435c', interactive: false }).addTo(
+          markers
+        );
       }
       const marker = L.marker(active && one ? latlng(first) : from(group), {
         icon: L.divIcon({ className: 'spot' + (active ? ' active' : ''), html: pin, iconSize: [px, px] }),
@@ -279,6 +257,8 @@ export function createMap(atlas, hooks) {
     $('minus').disabled = z <= map.getMinZoom();
     $('plus').disabled = z >= 18;
     if (z < 7.5) $('notice').hidden = true;
+    $('atlas').classList.toggle('streets', z >= 7.5);
+    detail.update(language);
   }
   function draw() {
     cancelAnimationFrame(drawing);

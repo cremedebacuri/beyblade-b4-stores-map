@@ -2,14 +2,14 @@
 
 [Open the map](https://cremedebacuri.github.io/beyblade-b4-stores-map/) · [Official B4 directory](https://beyblade.takaratomy.co.jp/beyblade-x/event/shop.html)
 
-An unofficial BEYBLADE X shop finder for Japan, in Japanese, English and Brazilian Portuguese. Shop names and addresses stay in Japanese so you can match them to the storefront.
+An unofficial BEYBLADE X shop finder for Japan. The interface opens in Japanese, with English and Brazilian Portuguese available in the language selector. Your choice is saved on this device. Shop names and addresses stay in Japanese so you can match them to the storefront.
 
 ## Using the map
 
 - Start with a region. The number is the shop count. The red and blue segments show specialty shops and chain stores. Zoom in for prefectures, then individual locations. When pins overlap at street level, select the group to choose a shop from a short list.
 - Search by store, address, phone, prefecture or common romanized place and brand names. Use the trophy to filter for S1. Use the bookmark to save a shop on this device.
 - Enable **Map area** to follow the visible map as you pan. On mobile, tap **List** to see nearby results alongside the map, then expand the sheet for filters.
-- Location is opt-in and distances are approximate, in a straight line. Coordinates are used locally. The street map requests the visible tiles from GSI Japan. Google Maps opens only when you follow a directions link.
+- Location is opt-in and distances are approximate, in a straight line. Coordinates are used locally. The street map requests vector tiles for the area on screen from OpenFreeMap. Google Maps opens only when you follow a directions link.
 - Use the link button to share a store. [Example in Akihabara](https://cremedebacuri.github.io/beyblade-b4-stores-map/#store=1087).
 
 ## Run locally
@@ -33,7 +33,15 @@ To check for future changes, run `node tests/audit-directory.js`. This makes one
 ## Map and credits
 
 - The overview uses a local vector atlas derived from [Natural Earth](https://www.naturalearthdata.com/) public-domain 1:10m land, admin-1, roads, rivers and lakes. Paths in `data/atlas.json` are simplified SVG geometry, in thousandths of a degree in Web Mercator, centered at longitude 135 and projected latitude 38. The coastal bands are decorative.
-- Street-level map © [国土地理院 · 地理院タイル](https://maps.gsi.go.jp/development/ichiran.html). The pale map is loaded on demand with a display adjustment to contrast and saturation. The overview, directory and shop cards can still work when the street tile provider is unavailable.
+- At street level, [OpenFreeMap](https://openfreemap.org/) serves vector tiles using the [© OpenMapTiles](https://openmaptiles.org/) schema with [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) data. The site loads the current tile URL on demand. Canvas draws roads, rail, parks and water. The map reserves room for shop markers before adding a limited set of station and area names. If tiles fail, the overview, directory and shop cards remain available.
+- The local [decoder](vendor/vector/decoder.js) bundles @mapbox/vector-tile 2.0.4, @mapbox/point-geometry 1.1.0 and pbf 4.0.1. See [their licenses](vendor/vector/LICENSES.txt). To reproduce it, bundle the following entry with esbuild 0.25.12 and the flags `--bundle --format=esm --minify`.
+
+```js
+import { VectorTile } from '@mapbox/vector-tile';
+import Pbf from 'pbf';
+export const decode = bytes => new VectorTile(new Pbf(bytes)).layers;
+```
+
 - [Leaflet 1.9.4](https://leafletjs.com/) is included locally under its [BSD license](vendor/leaflet/LICENSE). The marker grouping and collision handling are specific to this project.
-- [Barlow and Barlow Condensed](https://github.com/jpt/barlow) by Jeremy Tribby, Latin subsets under [SIL OFL 1.1](assets/Barlow-OFL.txt). The storefront symbols are illustrative.
+- [Barlow and Barlow Condensed](https://github.com/jpt/barlow) by Jeremy Tribby, Latin subsets under [SIL OFL 1.1](assets/Barlow-OFL.txt). The shop list mirrors the map markers, with a vermilion circle for a specialty shop and a blue square for a chain.
 - BEYBLADE X and B4 belong to their respective owners. This independent directory is not affiliated with Takara Tomy.

@@ -2,8 +2,6 @@ const strings = {
   // Japanese, English, Brazilian Portuguese
   seaJapan: ['日本海', 'Sea of Japan', 'Mar do Japão'],
   pacific: ['太平洋', 'Pacific Ocean', 'Oceano Pacífico'],
-  korea: ['韓国', 'South Korea', 'Coreia do Sul'],
-  china: ['中国', 'China', 'China'],
   filters: ['絞り込み', 'Filters', 'Filtros'],
   expand: ['一覧のサイズ変更', 'Resize list', 'Ajustar lista'],
   info: ['この地図について', 'About this map', 'Sobre o mapa'],
@@ -14,7 +12,7 @@ const strings = {
   locate: ['現在地から探す', 'Find nearby stores', 'Lojas perto de mim'],
   zoomIn: ['拡大', 'Zoom in', 'Ampliar'],
   zoomOut: ['縮小', 'Zoom out', 'Reduzir'],
-  search: ['店名・住所・電話番号で検索', 'Shop, place or phone', 'Loja, lugar ou telefone'],
+  search: ['店名・住所・電話で検索', 'Shop, place or phone', 'Loja, lugar ou telefone'],
   clearQuery: ['検索を消去', 'Clear search', 'Apagar busca'],
   pref: ['都道府県', 'Prefecture', 'Província'],
   allPref: ['すべての都道府県', 'All prefectures', 'Todas as províncias'],
@@ -96,9 +94,9 @@ const strings = {
   ],
   source: ['公式 B4ストア一覧', 'Official B4 directory', 'Lista oficial B4'],
   privacy: [
-    '保存先はこの端末です。現在地は端末上でのみ距離計算に使います。詳細地図は国土地理院から取得します。',
-    'Bookmarks stay on this device. Distance is calculated locally. Street maps load from GSI Japan.',
-    'Os favoritos ficam neste dispositivo. A distância é calculada aqui. O mapa de ruas é carregado do GSI do Japão.',
+    '保存先はこの端末です。現在地は端末上でのみ距離計算に使います。詳細地図はOpenFreeMapから取得します。',
+    'Bookmarks stay on this device. Distance is calculated locally. Street maps load from OpenFreeMap.',
+    'Os favoritos ficam neste dispositivo. A distância é calculada aqui. O mapa de ruas é carregado do OpenFreeMap.',
   ],
   credit: ['地図・位置情報', 'Maps and coordinates', 'Mapas e coordenadas'],
   hint: [

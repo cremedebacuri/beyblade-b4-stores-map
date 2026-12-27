@@ -26,7 +26,7 @@ function save(key, value) {
   }
 }
 const languages = ['ja', 'en', 'pt'];
-const langCode = read('language', navigator.language.slice(0, 2));
+const langCode = read('language', 'ja');
 let lang = languages.includes(langCode) ? langCode : 'ja',
   t = translate(lang);
 const favorites = read('favorites', []);
@@ -89,7 +89,7 @@ function localize() {
     t('privacy') +
     '</p><small>' +
     t('credit') +
-    ' · <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a> / Natural Earth / Leaflet</small>';
+    ' · <a href="https://maps.gsi.go.jp/" target="_blank" rel="noopener">国土地理院</a> / Natural Earth / Leaflet / OpenFreeMap / OpenMapTiles / OpenStreetMap</small>';
 }
 
 function controls() {
@@ -164,16 +164,8 @@ function typeLine(s, detail = false) {
     '</span>'
   );
 }
-function art(s) {
-  const building =
-    s.type === 'indie'
-      ? 'local'
-      : /トイザらス/.test(s.name)
-        ? 'toys'
-        : /イオン|モール|アピタ/.test(s.name)
-          ? 'mall'
-          : 'chain';
-  return '<img class="building" alt="" width="63" height="62" src="assets/' + building + '.svg">';
+function shopSymbol(s) {
+  return '<span class="store-symbol sample ' + s.type + '" aria-hidden="true"></span>';
 }
 function km(s) {
   if (!near) return '';
@@ -189,7 +181,7 @@ function row(s) {
     '"><button class="shop" data-shop="' +
     s.id +
     '">' +
-    art(s) +
+    shopSymbol(s) +
     '<span class="summary"><strong lang="ja">' +
     escape(s.name) +
     '</strong><span class="address" lang="ja">' +
@@ -272,7 +264,7 @@ function details(s) {
     savedButton(s) +
     '</div>' +
     '<div class="detail-heading">' +
-    art(s) +
+    shopSymbol(s) +
     '<div>' +
     typeLine(s, true) +
     '<h2 lang="ja">' +
@@ -306,7 +298,8 @@ function details(s) {
     q +
     '" target="_blank" rel="noopener">' +
     t('open') +
-    ' ↗</a></div>';
+    icon('external') +
+    '</a></div>';
   $('copy').onclick = () => copy(full);
   $('share').onclick = () => copy(storeLink(s));
   $('back').onclick = back;

@@ -8,7 +8,7 @@
       name="description"
       content="Find BEYBLADE X B4 stores across Japan. Search by prefecture, shop type or S1, save favorites and get directions."
     />
-    <title>B4 Store Map · BEYBLADE X Japan</title>
+    <title>B4ストアマップ · BEYBLADE X Store Map</title>
     <link rel="icon" href="assets/mark.svg" />
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
     <link rel="preload" as="font" type="font/woff2" href="assets/display.woff2" crossorigin />
@@ -19,11 +19,9 @@
   <body>
     <main>
       <header>
-        <button id="brand" aria-label="B4 Store Map">
-          <img src="assets/mark.svg" width="50" height="50" alt="" />
-          <span
-            ><strong>B4 STORE MAP</strong><small>BEYBLADE X <i></i> JAPAN</small></span
-          >
+        <button id="brand" aria-label="B4 ストアマップ · BEYBLADE X Store Map">
+          <img src="assets/mark.svg" width="46" height="46" alt="B4" />
+          <span><strong lang="ja">ストアマップ</strong><small lang="en">BEYBLADE X STORE MAP</small></span>
         </button>
         <button data-icon="info" id="about" data-label="info"></button>
       </header>
@@ -31,7 +29,7 @@
         <div id="map"></div>
         <div class="top-tools">
           <button class="floating" id="fit" data-label="fit">
-            <span class="flag"></span><span id="fit-text"></span>
+            <span data-icon="fit"></span><span id="fit-text"></span>
           </button>
           <label class="floating language">
             <span data-icon="globe"></span><span id="locale"></span><span data-icon="down"></span>
@@ -58,11 +56,17 @@
           <span data-t="offline"></span><button id="retry" data-t="retry"></button>
         </div>
         <div id="credits">
-          <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> ·
-          <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener"
-            >国土地理院</a
+          <span class="atlas-credit"
+            ><a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a> ·
+            <a href="https://leafletjs.com/" target="_blank" rel="noopener">Leaflet</a></span
           >
-          · <a href="https://leafletjs.com/" target="_blank" rel="noopener">Leaflet</a>
+          <span class="street-credit"
+            ><a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> ·
+            <a href="https://openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> ·
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+              >© OpenStreetMap contributors</a
+            ></span
+          >
         </div>
       </section>
       <aside id="directory">
