@@ -1,0 +1,6 @@
+{
+  "name": "beyblade-b4-stores-map",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test tests/*.test.js" }
+}
