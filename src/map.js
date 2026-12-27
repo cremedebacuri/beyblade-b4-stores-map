@@ -1,13 +1,12 @@
 import { streetMap } from './streets.js';
 import { icon } from './icons.js';
-import { baseMap } from './atlas.js';
+import { camera } from './camera.js';
 import { groupStores, regions, prefecture, distance, s1 } from './stores.js';
 
 const country = [
   [26, 127.1],
   [45.5, 146],
 ];
-const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const japan = L.latLngBounds(country);
 const $ = (id) => document.getElementById(id);
 
@@ -15,7 +14,11 @@ export function createMap(atlas, hooks) {
   const map = L.map('map', {
     zoomControl: false,
     attributionControl: false,
-    zoomSnap: 0.1,
+    zoomSnap: 0,
+    doubleClickZoom: false,
+    scrollWheelZoom: false,
+    bounceAtZoomLimits: false,
+    trackResize: false,
     zoomDelta: 1,
     maxBounds: [
       [13, 107],
@@ -24,11 +27,10 @@ export function createMap(atlas, hooks) {
     maxBoundsViscosity: 0.89,
     minZoom: 3.2,
     maxZoom: 18,
-    zoomAnimation: !reduced.matches,
+    zoomAnimation: false,
     fadeAnimation: false,
   });
-  baseMap(atlas).addTo(map);
-  const detail = streetMap(map, (missing) => {
+  const detail = streetMap(map, atlas, (missing) => {
     $('notice').hidden = !missing;
   });
   $('retry').onclick = () => {
@@ -36,6 +38,8 @@ export function createMap(atlas, hooks) {
     detail.retry();
   };
   const markers = L.layerGroup().addTo(map);
+  const leaders = L.layerGroup().addTo(map);
+  const records = new Map();
   const deco = L.layerGroup().addTo(map);
   L.control.scale({ position: 'bottomleft', imperial: false, maxWidth: 90 }).addTo(map);
   const pinById = new Map();
@@ -47,18 +51,51 @@ export function createMap(atlas, hooks) {
     drawing = 0,
     renderedBounds;
   const latlng = (s) => [s.lat, s.lng];
-  const size = () => map.getSize();
+  // The live map keeps its full height behind a mobile sheet. Only the
+  // visible rectangle changes, so opening a card never clears the canvas.
+  let viewport = L.point(0, 0),
+    inset = 0,
+    leftInset = 0;
+  const size = () => viewport;
+  const offset = () => L.point(leftInset, inset);
+  const focus = () => viewport.divideBy(2).add(offset());
+  const shift = () => focus().subtract(map.getSize().divideBy(2));
+  const motion = camera(map, focus, detail.warm);
+  function navigate(center, z, options) {
+    motion.go(map.unproject(map.project(center, z).subtract(shift()), z), z, options);
+  }
+  function view() {
+    const target = motion.target();
+    const z = target?.zoom ?? map.getZoom();
+    const center = target?.center ?? map.getCenter();
+    return {
+      center: map.unproject(map.project(center, z).add(shift()), z),
+      zoom: z,
+      country: z - map.getMinZoom() < 0.2,
+    };
+  }
   const fitOpts = () => ({
     paddingTopLeft: [size().x < 590 ? 26 : 48, size().y < 480 ? 50 : 65],
-    paddingBottomRight: [size().x < 590 ? 27 : 62, size().y < 480 && size().x >= 590 ? 60 : 91],
-    animate: false,
+    paddingBottomRight: [size().x < 590 ? 27 : 62, size().y < 560 ? 54 : 67],
   });
-  function fitAll() {
-    map.fitBounds(japan, { ...fitOpts(), maxZoom: 6.2 });
+  function fitBounds(bounds, cap, options) {
+    const opts = fitOpts();
+    const a = L.point(opts.paddingTopLeft),
+      b = L.point(opts.paddingBottomRight);
+    const z = Math.min(cap, map.getBoundsZoom(bounds, false, a.add(b).add(map.getSize().subtract(size()))));
+    const c = map
+      .project(bounds.getSouthWest(), z)
+      .add(map.project(bounds.getNorthEast(), z))
+      .add(b.subtract(a))
+      .divideBy(2);
+    navigate(map.unproject(c, z), z, options);
   }
-  function fit(rows, cap = 15) {
-    if (!rows.length || rows.length === hooks.total) return fitAll();
-    map.fitBounds(L.latLngBounds(rows.map(latlng)), { ...fitOpts(), maxZoom: cap });
+  function fitAll(options) {
+    fitBounds(japan, 6.2, options);
+  }
+  function fit(rows, cap = 15, options) {
+    if (!rows.length || rows.length === hooks.total) return fitAll(options);
+    fitBounds(L.latLngBounds(rows.map(latlng)), cap, options);
   }
   function label(ll, text, style) {
     L.marker(ll, {
@@ -113,33 +150,38 @@ export function createMap(atlas, hooks) {
       hooks.stack(rows);
       return;
     }
+    hooks.explore(group.region);
+    layout();
     const opts = fitOpts();
-    const padding = L.point(opts.paddingTopLeft).add(opts.paddingBottomRight);
+    const padding = L.point(opts.paddingTopLeft)
+      .add(opts.paddingBottomRight)
+      .add(map.getSize().subtract(size()));
     const target = Math.min(
       18,
       Math.max(zoom + 1.1, zoom < 6.35 ? 6.5 : 0, map.getBoundsZoom(bounds, false, padding))
     );
-    map.setView(bounds.getCenter(), target, { animate: !reduced.matches && target - zoom < 3 });
-    hooks.explore(group.region);
+    navigate(bounds.getCenter(), target);
   }
   function render() {
     const z = map.getZoom(),
       overview = z < 6.35;
+    renderedZoom = z;
     const small = size().x < 590 || size().y < 500;
     const focused = document.activeElement?.dataset?.point;
     // Compute clusters before culling so no shop changes groups at a viewport edge.
-    renderedBounds = map.getBounds().pad(0.45);
+    renderedBounds = map.getBounds().pad(0.65);
     const groups = groupStores(data, z, (s) => map.project(latlng(s), z)).filter(
       (g) => overview || renderedBounds.contains(map.unproject(L.point(g.x, g.y), z))
     );
     const from = (g) => map.unproject(L.point(g.x, g.y), z);
     const compact = overview && size().y < 500;
-    const diameter = compact ? 36 : small ? 42 : 54;
+    const diameter = compact ? 36 : small ? 42 : 50;
     if (overview) spread(groups, diameter + (compact ? 10 : small ? 13 : 12));
-    markers.clearLayers();
+    const retained = new Set();
+    leaders.clearLayers();
     pinById.clear();
     labels(z);
-    const origin = map.getPixelBounds().min;
+    const origin = map.getPixelBounds().min.add(offset());
     const boxes = groups.map((g) => [
       g.x - diameter / 2,
       g.y - diameter / 2,
@@ -223,69 +265,138 @@ export function createMap(atlas, hooks) {
       if (overview && Math.hypot(x - group.ox, y - group.oy) > px / 2 + 10) {
         const anchor = from({ x: group.ox, y: group.oy });
         L.polyline([anchor, from(group)], { weight: 1.6, color: '#30435c', interactive: false }).addTo(
-          markers
+          leaders
         );
         L.circleMarker(anchor, { radius: 1.5, weight: 1, color: '#30435c', interactive: false }).addTo(
-          markers
+          leaders
         );
       }
-      const marker = L.marker(active && one ? latlng(first) : from(group), {
-        icon: L.divIcon({ className: 'spot' + (active ? ' active' : ''), html: pin, iconSize: [px, px] }),
+      // Replacing an element between pointerdown and click drops the tap.
+      const key = one ? 'store:' + first.id : 'group:' + items.map((s) => s.id).join(',');
+      retained.add(key);
+      const at = active && one ? latlng(first) : from(group);
+      const activate = () => (active && one && count > 1 ? hooks.stack(items) : drill(group, map.getZoom()));
+      const signature = [
         title,
-        alt: title,
-        riseOnHover: true,
-        zIndexOffset: active ? 950 : 0,
-        autoPanOnFocus: false,
-      })
-        .on('click', () => (active && one && count > 1 ? hooks.stack(items) : drill(group, z)))
-        .addTo(markers);
-      const el = marker.getElement();
-      el.dataset.point = first.id;
-      el.setAttribute('aria-label', title);
-      if (!map.getBounds().contains(marker.getLatLng())) el.tabIndex = -1;
-      el.addEventListener('keydown', (e) => {
-        if (e.key === ' ' || e.key === 'Enter') {
+        px,
+        pin.className,
+        active,
+        ratio,
+        count,
+        language,
+        pin.querySelector('b')?.style.cssText,
+      ].join('|');
+      let record = records.get(key);
+      if (!record) {
+        const marker = L.marker(at, {
+          icon: L.divIcon({ className: 'spot' + (active ? ' active' : ''), html: pin, iconSize: [px, px] }),
+          title,
+          alt: title,
+          riseOnHover: true,
+          zIndexOffset: active ? 950 : 0,
+          autoPanOnFocus: false,
+        }).addTo(markers);
+        const el = marker.getElement();
+        record = { marker, el, signature, activate };
+        records.set(key, record);
+        marker.on('click', () => record.activate());
+        el.addEventListener('keydown', (e) => {
+          if (e.key !== ' ' && e.key !== 'Enter') return;
           e.preventDefault();
           e.stopPropagation();
-          marker.fire('click');
+          record.activate();
+        });
+      } else {
+        record.activate = activate;
+        if (record.signature !== signature) {
+          const el = record.el;
+          el.classList.toggle('active', active);
+          el.replaceChildren(pin);
+          el.title = title;
+          el.style.width = el.style.height = px + 'px';
+          el.style.marginLeft = el.style.marginTop = -px / 2 + 'px';
+          record.marker.setZIndexOffset(active ? 950 : 0);
+          record.signature = signature;
         }
-      });
+        if (!record.marker.getLatLng().equals(at)) record.marker.setLatLng(at);
+      }
+      const { marker, el } = record;
+      el.dataset.point = first.id;
+      el.setAttribute('aria-label', title);
+      el.tabIndex = visible(marker.getLatLng()) ? 0 : -1;
       for (const s of items) pinById.set(s.id, el);
       if (el.tabIndex !== -1 && focused && items.some((s) => String(s.id) === focused))
         el.focus({ preventScroll: true });
     }
-    $('minus').disabled = z <= map.getMinZoom();
+    for (const [key, record] of records) {
+      if (retained.has(key)) continue;
+      markers.removeLayer(record.marker);
+      records.delete(key);
+    }
+    $('minus').disabled = z <= map.getMinZoom() + 0.0001;
     $('plus').disabled = z >= 18;
     if (z < 7.5) $('notice').hidden = true;
     $('atlas').classList.toggle('streets', z >= 7.5);
     detail.update(language);
   }
   function draw() {
-    cancelAnimationFrame(drawing);
-    drawing = requestAnimationFrame(render);
+    if (!drawing)
+      drawing = requestAnimationFrame(() => {
+        drawing = 0;
+        render();
+      });
   }
   function layout() {
-    map.invalidateSize({ pan: false });
-    map.setMinZoom(3);
+    const atlas = $('atlas'),
+      container = $('map');
+    map.invalidateSize({ pan: false, animate: false });
+    viewport = L.point(atlas.clientWidth, atlas.clientHeight);
+    inset = -container.offsetTop;
+    leftInset = -container.offsetLeft;
     const { paddingTopLeft: a, paddingBottomRight: b } = fitOpts();
-    map.setMinZoom(Math.min(6.1, Math.max(3, map.getBoundsZoom(japan, false, L.point(a).add(b)) - 0.1)));
-  }
-  map.on('zoomend', () => {
-    if (map.getZoom() < 6.35) hooks.overview();
+    const pad = L.point(a).add(b).add(map.getSize().subtract(size()));
+    const scale = Math.min(
+      (map.getSize().x - pad.x) /
+        Math.abs(map.project(japan.getNorthEast(), 0).x - map.project(japan.getSouthWest(), 0).x),
+      (map.getSize().y - pad.y) /
+        Math.abs(map.project(japan.getNorthEast(), 0).y - map.project(japan.getSouthWest(), 0).y)
+    );
+    const min = Math.min(6.1, Math.max(3, Math.log2(Math.max(1, scale)) - 0.1));
+    map.options.minZoom = min;
+    // Constrain the visible region rather than the part behind the sheet.
+    const hiddenBottom = map.getSize().y - inset - viewport.y;
+    map.options.maxBounds = L.latLngBounds(
+      map.unproject(map.project([13, 107], min).add([-leftInset, hiddenBottom]), min),
+      map.unproject(map.project([56, 167], min).subtract([0, inset]), min)
+    );
     draw();
+  }
+  function visible(s) {
+    const p = map.latLngToContainerPoint(latlng(s)).subtract(offset());
+    return p.x >= 0 && p.x <= viewport.x && p.y >= 0 && p.y <= viewport.y;
+  }
+  let renderedZoom = -1;
+  map.on('move', () => {
+    const z = map.getZoom();
+    if (!data.length) return;
+    if (Math.abs(z - renderedZoom) > 0.98 || !renderedBounds?.contains(map.getBounds())) draw();
   });
+  // A pinch held still before release ends with moveend only on
+  // Leaflet 1.9.4. Reconcile final zoom and scope even without zoomend.
   map.on('moveend', () => {
-    const bounds = map.getBounds();
-    if (map.getZoom() < 6.35 || !renderedBounds?.contains(bounds)) draw();
+    const z = map.getZoom(),
+      bounds = map.getBounds();
+    if (data.length && z < 6.35) hooks.overview();
+    if (z !== renderedZoom || z < 6.35 || !renderedBounds?.contains(bounds)) draw();
     markers.eachLayer((m) => {
-      if (m instanceof L.Marker) m.getElement().tabIndex = bounds.contains(m.getLatLng()) ? 0 : -1;
+      if (m instanceof L.Marker) m.getElement().tabIndex = visible(m.getLatLng()) ? 0 : -1;
     });
     hooks.move();
   });
-  $('plus').onclick = () => map.zoomIn(1);
-  $('minus').onclick = () => map.zoomOut(1);
+  $('plus').onclick = () => motion.zoom(1);
+  $('minus').onclick = () => motion.zoom(-1);
   layout();
-  fitAll();
+  fitAll({ instant: true });
   return {
     update(rows, lang, tr, chosen) {
       data = rows;
@@ -296,24 +407,27 @@ export function createMap(atlas, hooks) {
     },
     fit,
     layout,
-    view: () => ({
-      center: map.getCenter(),
-      zoom: map.getZoom(),
-      country: map.getZoom() - map.getMinZoom() < 0.2,
-    }),
-    restore(view) {
-      map.setView(view.center, view.zoom, { animate: false });
+    needsLayout: () =>
+      viewport.x !== $('atlas').clientWidth ||
+      viewport.y !== $('atlas').clientHeight ||
+      inset !== -$('map').offsetTop ||
+      leftInset !== -$('map').offsetLeft,
+    view,
+    restore(previous, options) {
+      navigate(previous.center, Math.max(map.getMinZoom(), previous.zoom), options);
       draw();
     },
     clearPosition() {
       if (here) here.remove();
       here = null;
     },
-    visible: (s) => map.getBounds().contains(latlng(s)),
-    show(s) {
+    visible,
+    zoom: () => map.getZoom(),
+    wholeCountry: () => visible(japan.getSouthWest()) && visible(japan.getNorthEast()),
+    show(s, options) {
       layout();
       const crowded = data.some((other) => s.id !== other.id && distance(s, other) < 0.09);
-      map.setView(latlng(s), Math.max(crowded ? 17 : 16, Math.round(map.getZoom())), { animate: false });
+      navigate(latlng(s), Math.max(crowded ? 17 : 16, Math.round(map.getZoom())), options);
       draw();
     },
     highlight(id, on) {

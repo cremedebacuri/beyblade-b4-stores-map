@@ -1,5 +1,6 @@
 const strings = {
   // Japanese, English, Brazilian Portuguese
+  title: ['B4 ストアマップ', 'B4 Store Map', 'Lojas B4'],
   seaJapan: ['日本海', 'Sea of Japan', 'Mar do Japão'],
   pacific: ['太平洋', 'Pacific Ocean', 'Oceano Pacífico'],
   filters: ['絞り込み', 'Filters', 'Filtros'],

@@ -1,3 +1,4 @@
+import { loadOverview } from './atlas.js';
 import { translate } from './lang.js';
 import { prepare, matches, prefecture, address, s1, note, distance, regions, regionId } from './stores.js';
 import { createMap } from './map.js';
@@ -38,7 +39,8 @@ let filters = defaults(),
   map,
   chosen = null,
   near = null,
-  inView = false;
+  inView = false,
+  autoScope = true;
 let sheet = false,
   stack = null,
   batch = 0,
@@ -96,6 +98,7 @@ function controls() {
   $('pref').value = filters.pref;
   $('pref-text').textContent = filters.pref ? prefecture(filters.pref, lang) : t('allPref');
   $('pref-control').classList.toggle('selected', !!filters.pref);
+  $('types').style.setProperty('--segment', ['', 'indie', 'chain'].indexOf(filters.type));
   $('clear-query').hidden = !filters.q;
   if ($('search').value !== filters.q) $('search').value = filters.q;
   $('s1').setAttribute('aria-pressed', filters.s1);
@@ -103,6 +106,7 @@ function controls() {
   $('scope').setAttribute('aria-pressed', inView);
   const hasFilters = Object.values(filters).some(Boolean);
   $('filter-toggle').classList.toggle('filtered', hasFilters);
+  $('reset').setAttribute('aria-label', t('reset'));
   $('reset').hidden = !hasFilters && !near && !stack && activeRegion === null;
   $('fit-text').textContent =
     activeRegion !== null
@@ -113,9 +117,45 @@ function controls() {
   all('[data-type]').forEach((b) => b.setAttribute('aria-pressed', filters.type === b.dataset.type));
 }
 
+const panel = $('panel');
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let lastTop, slide, resizeCard;
+function animateCard(from) {
+  if (!from || phone.matches || still.matches || !panel.animate) return;
+  resizeCard?.cancel();
+  const to = panel.offsetHeight;
+  if (Math.abs(to - from) < 2) return;
+  resizeCard = panel.animate([{ height: from + 'px' }, { height: to + 'px' }], {
+    duration: 235,
+    easing: 'cubic-bezier(.2,.78,.24,1)',
+  });
+}
+function movePanel() {
+  const top = panel.offsetTop;
+  if (phone.matches && lastTop != null && lastTop !== top && !still.matches && panel.animate) {
+    const y = slide?.playState === 'running' ? panel.getBoundingClientRect().top : lastTop;
+    slide?.cancel();
+    slide = panel.animate([{ transform: 'translateY(' + (y - top) + 'px)' }, { transform: 'none' }], {
+      duration: 310,
+      easing: 'cubic-bezier(.2,.78,.22,1)',
+    });
+  }
+  lastTop = top;
+}
+function fitControl() {
+  const atHome =
+    !chosen &&
+    !near &&
+    !stack &&
+    activeRegion === null &&
+    results.length === stores.length &&
+    map.wholeCountry();
+  $('fit').classList.toggle('home', atHome);
+}
 function mobile(open) {
   if (!phone.matches) open = false;
   if (open === 'peek' && innerHeight < 590) open = true;
+  if (open !== true && document.activeElement === $('search') && phone.matches) $('search').blur();
   sheet = open;
   document.body.classList.toggle('sheet', open === true);
   document.body.classList.toggle('peek', open === 'peek');
@@ -123,9 +163,12 @@ function mobile(open) {
   $('mobile-switch').setAttribute('aria-expanded', !!open);
   $('mobile-switch').innerHTML = icon('list') + t('list') + ' <b>' + shown.length + '</b>';
   $('atlas').inert = open === true;
-  const holder = phone.matches ? document.querySelector('header') : document.querySelector('.top-tools');
-  const langSelect = document.querySelector('.language');
-  if (langSelect.parentElement !== holder) holder.append(langSelect);
+  $('grip').setAttribute('aria-label', chosen ? t('back') : t('expand'));
+  if (chosen && phone.matches) {
+    const height = $('detail').scrollHeight + $('grip').offsetHeight + 2;
+    panel.parentElement.style.setProperty('--card', height + 'px');
+  }
+  movePanel();
   $('results').inert = phone.matches && !open;
 }
 
@@ -205,8 +248,15 @@ function resultList(keepScroll = false) {
     y = keepScroll ? list.scrollTop : 0;
   shown = stack || (inView ? results.filter((s) => map.visible(s)) : results);
   const n = shown.length;
+  fitControl();
   $('count').innerHTML =
-    '<b>' + n + '</b> ' + t(n === 1 ? 'one' : 'total') + (stack ? ' · ' + t('stack') : '');
+    '<b>' +
+    n +
+    '</b>' +
+    (inView && n !== results.length ? ' / ' + results.length : '') +
+    ' ' +
+    t(n === 1 ? 'one' : 'total') +
+    (stack ? ' · ' + t('stack') : '');
   list.replaceChildren();
   batch = 0;
   if (!n) {
@@ -306,19 +356,22 @@ function details(s) {
   page.scrollTop = 0;
 }
 
-function select(s, write = true) {
+function select(s, write = true, instant = false) {
+  const from = instant ? 0 : panel.offsetHeight;
   if (!chosen) {
     previousView = map.view();
     previousScroll = $('list').scrollTop;
     clickedFrom = sheet;
   }
   chosen = s;
+  fitControl();
   document.body.classList.add('selected-shop');
   $('detail').hidden = false;
   details(s);
   mobile(false);
   map.update(results, lang, t, s.id);
-  map.show(s);
+  map.show(s, { instant });
+  animateCard(from);
   if (write)
     history[location.hash.startsWith('#store=') ? 'replaceState' : 'pushState'](
       { fromSearch: true },
@@ -335,6 +388,7 @@ function closeDetail() {
     history.replaceState(null, '', location.pathname + location.search);
 }
 function back() {
+  const from = panel.offsetHeight;
   const id = chosen.id;
   if (stack && filters.saved) stack = stack.filter((s) => saved.has(s.id));
   closeDetail();
@@ -344,11 +398,12 @@ function back() {
   refresh(false, true);
   while (batch < shown.length && $('list').scrollHeight < previousScroll + $('list').clientHeight) more();
   $('list').scrollTop = previousScroll;
+  animateCard(from);
   const target = document.querySelector('[data-shop="' + id + '"]');
   if (target && (!phone.matches || sheet)) target.focus({ preventScroll: true });
-  else $('fit').focus({ preventScroll: true });
+  else ($('fit').classList.contains('home') ? $('mobile-switch') : $('fit')).focus({ preventScroll: true });
 }
-function fromUrl() {
+function fromUrl(instant = false) {
   const id = Number(new URLSearchParams(location.hash.slice(1)).get('store'));
   const shop = stores.find((s) => s.id === id);
   if (shop) {
@@ -359,7 +414,7 @@ function fromUrl() {
       inView = false;
       refresh();
     }
-    select(shop, false);
+    select(shop, false, instant === true);
   } else if (chosen) back();
 }
 
@@ -373,6 +428,7 @@ function refresh(fit = true, keep = false) {
   resultList(keep);
 }
 function filter() {
+  autoScope = true;
   stack = null;
   inView = false;
   activeRegion = null;
@@ -389,7 +445,10 @@ function reset() {
 function explore(region) {
   if (chosen) closeDetail();
   stack = null;
-  if (region !== null) activeRegion = region;
+  if (region !== null) {
+    activeRegion = region;
+    autoScope = true;
+  } else autoScope = false;
   inView = region === null;
   refresh(false);
   mobile(false);
@@ -429,6 +488,52 @@ function locate() {
   );
 }
 
+// Only the grabber and heading own a drag. Native list scrolling and
+// map gestures can then run independently without touch event arbitration.
+function installSheetGestures() {
+  const grip = $('grip');
+  const step = (up) => {
+    if (chosen) {
+      if (!up) back();
+      return;
+    }
+    if (!up) $('search').blur();
+    mobile(up ? (sheet ? true : 'peek') : sheet === true ? 'peek' : false);
+  };
+  let drag = null,
+    dragged = false;
+  grip.onclick = (e) => {
+    if (!dragged || !e.detail) step(!chosen && sheet !== true);
+  };
+  for (const target of [grip, document.querySelector('.results-bar'), document.querySelector('header')]) {
+    target.onpointerdown = (e) => {
+      dragged = false;
+      if (!phone.matches || e.button || !e.isPrimary || (target !== grip && e.target.closest('button')))
+        return;
+      slide?.cancel();
+      drag = { start: e.clientY, delta: 0 };
+      target.setPointerCapture(e.pointerId);
+    };
+    target.onpointermove = (e) => {
+      if (!drag || !target.hasPointerCapture(e.pointerId)) return;
+      const delta = e.clientY - drag.start;
+      if (Math.abs(delta) < 5 && !dragged) return;
+      dragged = true;
+      drag.delta = delta;
+      const dy =
+        (delta < 0 && (sheet === true || chosen)) || (delta > 0 && !sheet && !chosen) ? delta * 0.16 : delta;
+      if (!still.matches) panel.style.transform = 'translateY(' + dy + 'px)';
+    };
+    target.onpointercancel = target.onpointerup = (e) => {
+      if (!drag || !target.hasPointerCapture(e.pointerId)) return;
+      lastTop = panel.getBoundingClientRect().top;
+      panel.style.transform = '';
+      if (e.type === 'pointerup' && Math.abs(drag.delta) > 32) step(drag.delta < 0);
+      movePanel();
+      drag = null;
+    };
+  }
+}
 function bind() {
   $('about').onclick = () => $('info').showModal();
   $('info').querySelector('button').onclick = () => $('info').close();
@@ -444,6 +549,7 @@ function bind() {
     stack = null;
     inView = false;
     activeRegion = null;
+    autoScope = true;
     mobile(false);
     map.layout();
     refresh();
@@ -455,29 +561,16 @@ function bind() {
     t = translate(lang);
     localize();
     refresh(false, true);
-    if (chosen) details(chosen);
+    if (chosen) {
+      details(chosen);
+      mobile(false);
+      map.show(chosen, { duration: 240 });
+    }
   };
   $('mobile-switch').onclick = () => mobile('peek');
-  $('expand').onclick = () => mobile(sheet === 'peek' ? true : 'peek');
   $('close-list').onclick = () => mobile(false);
   $('filter-toggle').onclick = () => mobile(sheet !== true);
-  let touch;
-  const bar = document.querySelector('.results-bar');
-  bar.addEventListener(
-    'touchstart',
-    (e) => {
-      touch = e.touches[0].clientY;
-    },
-    { passive: true }
-  );
-  bar.addEventListener(
-    'touchend',
-    (e) => {
-      const delta = e.changedTouches[0].clientY - touch;
-      if (Math.abs(delta) > 30) mobile(delta < 0 ? true : sheet === true ? 'peek' : false);
-    },
-    { passive: true }
-  );
+  installSheetGestures();
   $('locate').onclick = locate;
   $('pref').onchange = (e) => {
     filters.pref = Number(e.target.value);
@@ -523,6 +616,7 @@ function bind() {
     filter();
   };
   $('scope').onclick = () => {
+    autoScope = false;
     stack = null;
     inView = !inView;
     refresh(false);
@@ -568,20 +662,33 @@ function bind() {
     }
   });
   window.addEventListener('hashchange', fromUrl);
-  let timer;
+  // Mobile keyboards can cover the lower half of an otherwise unchanged
+  // layout viewport. Keep the search field and the first results reachable.
+  const screen = window.visualViewport;
+  function keyboard() {
+    const covered = screen && screen.scale === 1 ? innerHeight - screen.height - screen.offsetTop : 0;
+    panel.style.setProperty('--keyboard', Math.max(0, Math.round(covered)) + 'px');
+  }
+  screen?.addEventListener('resize', keyboard);
+  screen?.addEventListener('scroll', keyboard);
+  keyboard();
   new ResizeObserver(() => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      const dimensions = innerWidth + 'x' + innerHeight;
-      const resize = initialSize !== dimensions;
-      initialSize = dimensions;
-      const view = map.view();
+    const dimensions = innerWidth + 'x' + innerHeight;
+    const resize = initialSize !== dimensions;
+    if (!resize && !map.needsLayout()) return;
+    const view = map.view();
+    initialSize = dimensions;
+    if (resize) {
+      lastTop = undefined;
+      slide?.cancel();
+      resizeCard?.cancel();
       mobile(sheet);
-      map.layout();
-      if (chosen) map.show(chosen);
-      else if ((resize || view.country) && !inView && !near && activeRegion === null) map.fit(results);
-      else map.restore(view);
-    }, 90);
+    }
+    map.layout();
+    const options = { duration: 260, instant: resize };
+    if (chosen) map.show(chosen, options);
+    else if (view.country && !inView && !near && activeRegion === null) map.fit(results, 15, options);
+    else map.restore(view, options);
   }).observe($('atlas'));
 }
 
@@ -591,7 +698,7 @@ async function load(file) {
   return res.json();
 }
 async function main() {
-  const [db, atlas] = await Promise.all([load('stores'), load('atlas')]);
+  const [db, atlas] = await Promise.all([load('stores'), loadOverview(load)]);
   stores = db.map(prepare);
   all('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
   localize();
@@ -601,7 +708,19 @@ async function main() {
     explore,
     stack: pickStack,
     move: () => {
-      if (inView && !chosen) resultList();
+      if (!map || !results || chosen) return;
+      fitControl();
+      // A manual scope choice takes precedence. Nationwide searches,
+      // applied filters and the distance-sorted list retain their scope.
+      if (autoScope && !near && !stack && !Object.values(filters).some(Boolean)) {
+        const local = map.zoom() >= 10;
+        if (local !== inView) {
+          inView = local;
+          controls();
+          if (!local) return resultList();
+        }
+      }
+      if (inView) resultList();
     },
     overview: () => {
       if (activeRegion !== null && !chosen) {
@@ -615,7 +734,7 @@ async function main() {
   initialSize = innerWidth + 'x' + innerHeight;
   bind();
   refresh();
-  fromUrl();
+  fromUrl(true);
 }
 main().catch((e) => {
   console.error(e);

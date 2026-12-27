@@ -1,302 +1,354 @@
-import { decode } from '../vendor/vector/decoder.js';
+import { baseMap } from './atlas.js';
+import { streetLabels } from './labels.js';
+import { createPainter } from './painter.js';
 
 const size = 512;
-const source = 'https://tiles.openfreemap.org/planet';
-const surface = new Set(['motorway', 'trunk', 'primary', 'secondary']);
-const greens = new Set(['park', 'wood', 'forest', 'grass', 'garden', 'recreation_ground']);
-const cities = new Set(['city', 'town', 'village', 'suburb', 'quarter', 'neighbourhood']);
+const tileKey = (x, y, z) => z + '/' + x + '/' + y;
 
-// Deliberately allow only a few layers through. Never draw POI icons, route numbers,
-// house numbers, commercial labels or street names from a general-purpose style.
-export function category(layer, p, z) {
-  const kind = p.class;
-  if (layer === 'water') return kind !== 'swimming_pool' && 'water';
-  if (layer === 'waterway') return kind === 'river' && 'river';
-  if (layer === 'landcover' || layer === 'landuse') return greens.has(kind) && 'green';
-  if (layer === 'place') return cities.has(kind) && (kind !== 'neighbourhood' || z >= 14) && 'district';
-  if (layer === 'poi') return z >= 12 && kind === 'railway' && p.subclass === 'station' && 'station';
-  if (layer !== 'transportation' || p.brunnel === 'tunnel') return false;
-  if (kind === 'rail' && p.subclass === 'rail' && !p.service && z >= 10) return 'rail';
-  if (surface.has(kind)) return 'artery';
-  if (kind === 'tertiary' && z >= 11) return 'road';
-  if ((kind === 'minor' || kind === 'service') && z >= (kind === 'service' ? 14 : 13)) return 'street';
-  return false;
-}
-
-// Reduce each source tile once. Overzoomed siblings share these paths rather
-// than retaining the protobuf, its dictionary or thousands of individual POIs.
-function prepare(bytes, x, y, z) {
-  const layers = decode(bytes);
-  const paths = new Map();
-  const labels = [];
-  for (const name of ['landcover', 'landuse', 'water', 'waterway', 'transportation', 'place', 'poi']) {
-    const layer = layers[name];
-    if (!layer) continue;
-    const k = size / layer.extent;
-    for (let i = 0; i < layer.length; i++) {
-      const feature = layer.feature(i),
-        p = feature.properties;
-      const key = category(name, p, z);
-      if (!key) continue;
-      if (key === 'station' || key === 'district') {
-        const ja = p['name:ja'] || p.name;
-        if (!ja || feature.type !== 1 || /丁目$/.test(ja)) continue;
-        const point = feature.loadGeometry()[0]?.[0];
-        if (!point || point.x < 0 || point.y < 0 || point.x >= layer.extent || point.y >= layer.extent)
-          continue;
-        const ll = L.CRS.EPSG3857.pointToLatLng(
-          L.point(x * size + point.x * k, y * size + point.y * k),
-          z + 1
-        );
-        labels.push({
-          ll,
-          ja,
-          en: p['name:en'] || p.name_en,
-          station: key === 'station',
-          rank: p.rank || 99,
-        });
-        continue;
-      }
-      if (feature.type === 1) continue;
-      if (!paths.has(key)) paths.set(key, new Path2D());
-      const path = paths.get(key);
-      for (const line of feature.loadGeometry()) {
-        if (!line.length) continue;
-        path.moveTo(line[0].x * k, line[0].y * k);
-        for (let j = 1; j < line.length; j++) path.lineTo(line[j].x * k, line[j].y * k);
-        if (feature.type === 3) path.closePath();
-      }
-    }
-  }
-  return { paths, labels };
-}
-
-function paint(canvas, paths, zoom, factor, dx, dy) {
-  const c = canvas.getContext('2d');
-  const ratio = canvas.width / size;
-  c.scale(ratio, ratio);
-  c.fillStyle = '#f1f2ee';
-  c.fillRect(0, 0, size, size);
-  c.translate(-dx * size, -dy * size);
-  c.scale(factor, factor);
-  c.lineJoin = c.lineCap = 'round';
-  function fill(key, color) {
-    if (!paths.has(key)) return;
-    c.fillStyle = color;
-    c.fill(paths.get(key));
-  }
-  function stroke(key, color, w) {
-    if (!paths.has(key)) return;
-    c.strokeStyle = color;
-    c.lineWidth = w / factor;
-    c.stroke(paths.get(key));
-  }
-  const water = '#bddfea';
-  fill('green', '#dcebdc');
-  fill('water', water);
-  stroke('river', water, 1.4);
-  const road = Math.max(1, Math.min(12, 2 ** ((zoom - 11) / 2)));
-  stroke('street', zoom < 15 ? '#fafbf9' : '#ffffff', Math.max(1, road * 0.55));
-  stroke('road', '#ffffff', road);
-  stroke('artery', '#d6dada', road * 1.38 + 1.55);
-  stroke('artery', '#fffcf3', road * 1.38);
-  stroke('rail', '#c0cbd2', zoom >= 15 ? Math.min(4, road * 0.47) : 1.35);
-}
-
-async function request(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(14000), credentials: 'omit' });
-  if (!res.ok) throw Error('Map HTTP ' + res.status);
-  return res;
-}
-
-export function streetMap(map, onFailure) {
-  const grid = L.gridLayer({
-    tileSize: size,
-    minZoom: 8,
-    maxZoom: 18,
-    noWrap: true,
-    keepBuffer: 1,
-    bounds: [
-      [20, 122],
-      [46, 154],
-    ],
-    updateWhenIdle: true,
-    updateWhenZooming: false,
+// On older browsers and in embedded views without OffscreenCanvas, use the
+// identical painter cooperatively, without elevating the page's privileges.
+function painter(receive) {
+  const pending = new Map();
+  const engine = createPainter((n) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    return c;
   });
-  const cache = new Map(),
-    visible = new Map();
-  const words = L.layerGroup().addTo(map);
-  let template,
-    frame,
-    language = 'ja';
-  async function metadata() {
-    const data = await (await request(source)).json();
-    const url = data.tiles[0];
-    if (!url.startsWith(source + '/')) throw Error('Unexpected tile host');
-    return url;
+  let worker,
+    sequence = 0;
+  function finish(data) {
+    const job = pending.get(data.id);
+    if (!job) {
+      data.image?.close?.();
+      return;
+    }
+    pending.delete(data.id);
+    clearTimeout(job.timer);
+    receive(data);
   }
-  function get(x, y, z) {
-    const key = [z, x, y].join('/');
-    if (cache.has(key)) {
-      const hit = cache.get(key);
-      cache.delete(key);
-      cache.set(key, hit);
-      return hit;
-    }
-    template ??= metadata().catch((err) => {
-      template = null;
-      throw err;
-    });
-    const data = template
-      .then(async (pattern) => {
-        const url = pattern.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-        const response = await request(url);
-        return prepare(new Uint8Array(await response.arrayBuffer()), x, y, z);
-      })
-      .catch((err) => {
-        cache.delete(key);
-        throw err;
-      });
-    cache.set(key, data);
-    if (cache.size > 24) cache.delete(cache.keys().next().value);
-    return data;
+  function fallback(tile) {
+    const { key, id } = tile;
+    setTimeout(async () => {
+      if (!pending.has(id)) return;
+      try {
+        const result = await engine.render(tile);
+        if (result) finish({ key, id, ...result });
+      } catch {
+        finish({ key, id, error: true });
+      }
+    }, 0);
   }
-  // A single label pass across tile seams keeps repeated station names and
-  // district names away from each other, and gives store markers first choice.
-  function drawLabels() {
-    words.clearLayers();
-    const zoom = map.getZoom();
-    if (zoom < 7.5) return;
-    const container = map.getContainer();
-    const rect = container.getBoundingClientRect();
-    const taken = [];
-    const area = (el) => {
-      const r = el.getBoundingClientRect();
-      if (!r.width || !r.height) return null;
-      return [r.left - rect.left - 8, r.top - rect.top - 6, r.right - rect.left + 8, r.bottom - rect.top + 6];
-    };
-    for (const el of container.querySelectorAll('.spot, .spot strong')) {
-      const box = area(el);
-      if (box) taken.push(box);
+  function disable() {
+    if (worker === null) return;
+    worker?.terminate();
+    worker = null;
+    for (const job of pending.values()) {
+      clearTimeout(job.timer);
+      fallback(job.tile);
     }
-    const legend = document.getElementById('legend');
-    const legendBox = area(legend);
-    if (legendBox) {
-      const [l, t, r, b] = legendBox;
-      const hits = taken.some(([left, top, right, bottom]) => left < r && right > l && top < b && bottom > t);
-      legend.classList.toggle('covered', hits);
-      if (!hits) taken.push(legendBox);
+  }
+  function submit(tile) {
+    if (worker === undefined) {
+      try {
+        if (!globalThis.OffscreenCanvas?.prototype.transferToImageBitmap) throw Error();
+        worker = new Worker(new URL('./tile-worker.js', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }) => finish(data);
+        worker.onmessageerror = worker.onerror = disable;
+      } catch {
+        disable();
+      }
     }
-    for (const el of document.querySelectorAll(
-      '#fit,#actions,.language,#mobile-switch,.leaflet-control-scale,#credits'
-    )) {
-      const box = area(el);
-      if (box) taken.push(box);
-    }
-    const names = new Set(),
-      sets = new Set();
-    let missing = false;
-    const bounds = map.getPixelBounds(),
-      scale = 2 ** (zoom - Math.round(zoom));
-    for (const { coords, data } of visible.values()) {
-      if (coords.z !== Math.round(zoom)) continue;
-      const x = coords.x * size * scale,
-        y = coords.y * size * scale;
+    tile.id = ++sequence;
+    const job = { tile };
+    pending.set(tile.id, job);
+    if (!worker) return fallback(tile);
+    job.timer = setTimeout(disable, 16500);
+    worker.postMessage(tile);
+  }
+  function cancel({ id }) {
+    const job = pending.get(id);
+    if (!job) return;
+    clearTimeout(job.timer);
+    pending.delete(id);
+    if (worker) worker.postMessage({ id, cancel: true });
+    else engine.release(id);
+  }
+  return { submit, cancel };
+}
+
+// Enumerate only the visible tiles and a narrow margin. On fast drags the
+// coarser level spans several screens beyond the detailed tiles.
+export function tilesAt(center, zoom, z, width, height, margin = 0) {
+  const span = size * 2 ** (zoom - z);
+  const world = 256 * 2 ** zoom;
+  const cx = (center.x * world) / 256 / span,
+    cy = (center.y * world) / 256 / span;
+  const dx = (width / 2 + margin) / span,
+    dy = (height / 2 + margin) / span;
+  const result = [];
+  for (let y = Math.floor(cy - dy); y <= Math.floor(cy + dy); y++) {
+    for (let x = Math.floor(cx - dx); x <= Math.floor(cx + dx); x++) {
+      const count = 2 ** (z - 1);
       if (
-        x > bounds.max.x ||
-        x + size * scale < bounds.min.x ||
-        y > bounds.max.y ||
-        y + size * scale < bounds.min.y
+        x + 1 < (count * 302) / 360 ||
+        x > (count * 334) / 360 ||
+        y + 1 < count * 0.355 ||
+        y > count * 0.445
       )
         continue;
-      if (data) sets.add(data.labels);
-      else if (data === null) missing = true;
+      result.push({ x, y, z, key: tileKey(x, y, z), dist: (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 });
     }
-    onFailure(missing);
-    const candidates = [...sets]
-      .flat()
-      .sort((a, b) => Number(b.station) - Number(a.station) || a.rank - b.rank);
-    for (const { ll, ja, en, station } of candidates) {
-      const { x, y } = map.latLngToContainerPoint(ll);
-      const key = station ? ja.replace(/^JR(東日本|西日本)?/, '').replace(/駅$/, '') : ja;
-      if (y < 15 || y > rect.height - 20 || names.has(key)) continue;
-      const local = language === 'ja' || !en;
-      const text = local ? (station ? key + '駅' : ja) : en;
-      const width = Math.max(30, text.length * (local ? 13 : 7.8) + 8);
-      const choices = station
-        ? [
-            [x - 5, x + 10 + width],
-            [x - 10 - width, x + 5],
-          ]
-        : [[x - width / 2, x + width / 2]];
-      const box = choices.find(
-        ([l, r]) =>
-          l >= 6 &&
-          r <= rect.width - 6 &&
-          !taken.some(
-            ([left, top, right, bottom]) => r + 5 > left && l - 5 < right && y + 13 > top && y - 13 < bottom
-          )
+  }
+  return result.sort((a, b) => a.dist - b.dist);
+}
+
+export function streetMap(map, atlas, onFailure) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const host = map.getContainer();
+  const canvas = document.createElement('canvas');
+  canvas.className = 'terrain';
+  canvas.setAttribute('aria-hidden', 'true');
+  host.prepend(canvas);
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const overview = baseMap(atlas);
+  const words = streetLabels(map);
+  const cache = new Map(),
+    running = new Map(),
+    failed = new Map();
+  let language = 'ja',
+    zooming = false,
+    flying = false,
+    lastFetch = -Infinity;
+  let frame = 0,
+    labelFrame = 0,
+    fetchTimer = 0,
+    queue = [],
+    visible = [],
+    desired = new Set();
+  let labelKey = '',
+    dirty = false;
+  const point = () => map.project(map.getCenter(), 0);
+  const windowEl = host.parentElement;
+  function viewport(center, z) {
+    // The desktop detail card is shorter than the sidebar. Keep streets
+    // sharp below it, as well as along the left margin of the list.
+    const width = map.getSize().x,
+      height = windowEl.clientHeight;
+    const dy = (-host.offsetTop + (height - map.getSize().y) / 2) / 2 ** z;
+    return { center: L.point(center.x, center.y + dy), width, height };
+  }
+  function intersects(tile) {
+    const zoom = map.getZoom();
+    if (tile.z > zoom + 1 || tile.z < zoom - 4) return false;
+    const { center, width, height } = viewport(point(), zoom);
+    const span = size * 2 ** (zoom - tile.z);
+    return (
+      Math.abs(center.x * 2 ** zoom - (tile.x + 0.5) * span) < (width + span) / 2 &&
+      Math.abs(center.y * 2 ** zoom - (tile.y + 0.5) * span) < (height + span) / 2
+    );
+  }
+  const quality = () => Math.min(2, devicePixelRatio || 1);
+  const { submit, cancel } = painter(({ key, image, labels, error }) => {
+    const tile = running.get(key);
+    running.delete(key);
+    if (error) {
+      failed.set(key, performance.now());
+      if (failed.size > 80) failed.delete(failed.keys().next().value);
+    } else {
+      failed.delete(key);
+      cache.set(key, { ...tile, image, labels, ready: performance.now() });
+      trim();
+    }
+    pump();
+    refreshLabels();
+    repaint();
+  });
+  function trim() {
+    const { x, y } = map.getSize();
+    const limit = Math.max(x < 650 ? 18 : 30, Math.ceil(x / size + 2) * Math.ceil(y / size + 2) + 6);
+    for (const [key, tile] of cache) {
+      if (cache.size <= limit) break;
+      if (desired.has(key) || intersects(tile)) continue;
+      cache.delete(key);
+      tile.image.close?.();
+    }
+  }
+  function pump() {
+    while (running.size < 5 && queue.length) {
+      const tile = queue.shift();
+      if (cache.has(tile.key) || running.has(tile.key)) continue;
+      running.set(tile.key, tile);
+      submit(tile);
+    }
+  }
+  function plan(target, zoom, margin, via = []) {
+    lastFetch = performance.now();
+    clearTimeout(fetchTimer);
+    const level = Math.round(zoom);
+    const { center, width: w, height: h } = viewport(target, zoom);
+    visible = level < 8 ? [] : tilesAt(center, zoom, level, w, h);
+    // One coarser layer covers another screen of a fast flick. At this
+    // scale a single tile spans 4096 CSS pixels in the detailed view.
+    const parents =
+      level >= 11 ? tilesAt(center, zoom, level - 3, w, h, margin + Math.min(1100, Math.max(w, h))) : [];
+    // On a long flight load a small footprint at two intermediate scales.
+    // No corridor downloads: use only tiles around the actual destination.
+    const bridge = via.flatMap((z) => tilesAt(center, z + 0.9, z, w, h));
+    const extra = level >= 8 && margin ? tilesAt(center, zoom, level, w, h, margin) : [];
+    desired = new Set();
+    queue = [];
+    const ratio = Math.min(1.5, quality());
+    for (const tile of [
+      ...bridge.slice(0, 3),
+      ...parents.slice(0, 1),
+      ...visible.slice(0, 1),
+      ...bridge,
+      ...visible,
+      ...parents,
+      ...extra,
+    ]) {
+      if (desired.has(tile.key)) continue;
+      desired.add(tile.key);
+      if (cache.has(tile.key)) {
+        const item = cache.get(tile.key);
+        cache.delete(tile.key);
+        cache.set(tile.key, item);
+      } else if (
+        !running.has(tile.key) &&
+        (!failed.has(tile.key) || performance.now() - failed.get(tile.key) > 10000)
+      ) {
+        tile.ratio = tile.z < level ? 1 : ratio;
+        queue.push(tile);
+      }
+    }
+    for (const [key, tile] of running) {
+      if (!desired.has(key) && !intersects(tile)) {
+        running.delete(key);
+        cancel(tile);
+      }
+    }
+    pump();
+    trim();
+  }
+  function refreshLabels(force = false) {
+    if (force) dirty = true;
+    if (zooming || labelFrame) return;
+    labelFrame = requestAnimationFrame(() => {
+      labelFrame = 0;
+      if (zooming) return;
+      const entries = visible.map((tile) => cache.get(tile.key)).filter(Boolean);
+      const key = entries.map((e) => e.key).join(',') + '-' + language;
+      onFailure(visible.some((t) => failed.has(t.key) && !running.has(t.key)));
+      if (!dirty && key === labelKey) return;
+      labelKey = key;
+      dirty = false;
+      words(
+        entries.flatMap((e) => e.labels),
+        language
       );
-      if (!box) continue;
-      const [l, r] = box;
-      const pad = zoom < 15 ? 102 : 52;
-      const node = document.createElement('span');
-      if (box === choices[1]) node.className = 'west';
-      node.textContent = text;
-      node.lang = local ? 'ja' : 'en';
-      L.marker(ll, {
-        interactive: false,
-        keyboard: false,
-        zIndexOffset: -2300,
-        icon: L.divIcon({
-          html: node,
-          className: 'street-name' + (station ? ' station' : ''),
-          iconSize: [0, 0],
-        }),
-      }).addTo(words);
-      names.add(key);
-      taken.push([l - pad, y - pad, r + pad, y + pad]);
-    }
+    });
   }
-  function redraw() {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(drawLabels);
-  }
-  grid.createTile = (coords, done) => {
-    const tile = document.createElement('canvas');
-    tile.width = tile.height = size * Math.min(2, Math.ceil(devicePixelRatio || 1));
-    const z = Math.min(14, coords.z - 1),
-      factor = 2 ** (coords.z - 1 - z);
-    const x = Math.floor(coords.x / factor),
-      y = Math.floor(coords.y / factor);
-    const entry = { coords };
-    visible.set(tile, entry);
-    get(x, y, z)
-      .then((data) => {
-        if (!visible.has(tile)) return;
-        paint(tile, data.paths, coords.z, factor, coords.x % factor, coords.y % factor);
-        entry.data = data;
-        done(null, tile);
-        redraw();
-      })
-      .catch((error) => {
-        if (!visible.has(tile)) return;
-        entry.data = null;
-        done(error, tile);
-        redraw();
+  function repaint() {
+    if (!frame)
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        paint();
       });
-    return tile;
-  };
-  grid.on('tileunload', ({ tile }) => visible.delete(tile));
-  map.on('moveend', redraw);
-  grid.addTo(map);
+  }
+  // This canvas is a sibling of Leaflet's transformed pane. All bitmaps
+  // follow the same projected origin as the pins on the very same frame.
+  function paint() {
+    if (!map.getZoom()) return;
+    const { x: w, y: h } = map.getSize();
+    if (!w || !h) return;
+    const dpr = Math.min(quality(), Math.sqrt(5200000 / (w * h)));
+    const width = Math.round(w * dpr),
+      height = Math.round(h * dpr);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const zoom = map.getZoom(),
+      origin = map.getPixelBounds().min;
+    const now = performance.now();
+    const blend = Math.min(1, Math.max(0, (zoom - 7.35) / 0.7));
+    overview(ctx, origin, zoom, dpr);
+    if (!blend) return;
+    // Paint ancestor coverage first. When zooming out, retain sharper
+    // children until their replacement has loaded.
+    const level = Math.round(zoom);
+    const nearby = [...cache.values()]
+      .filter((tile) => tile.z <= level + 2 && tile.z >= level - 7)
+      .sort((a, b) => a.z - b.z);
+    let fading = false;
+    for (const tile of nearby) {
+      const span = size * 2 ** (zoom - tile.z);
+      const x = tile.x * span - origin.x,
+        y = tile.y * span - origin.y;
+      if (x >= w || x + span <= 0 || y >= h || y + span <= 0) continue;
+      const left = Math.round(x * dpr),
+        top = Math.round(y * dpr);
+      const tw = Math.round((x + span) * dpr) - left,
+        th = Math.round((y + span) * dpr) - top;
+      const alpha = reduced.matches ? 1 : Math.min(1, (now - tile.ready) / 135);
+      if (alpha < 1) fading = true;
+      // A zoomed-out street tile must not appear as an isolated postage
+      // stamp in the middle of a much coarser overview.
+      const mix = zooming ? Math.min(1, Math.max(0, zoom - tile.z + 0.8)) : Number(tile.z <= level);
+      if (!mix) continue;
+      ctx.globalAlpha = blend * alpha * mix;
+      ctx.drawImage(tile.image, left, top, tw, th);
+    }
+    ctx.globalAlpha = 1;
+    if (fading) repaint();
+  }
+  function settle() {
+    flying = zooming = false;
+    // Clear hidden captions before revealing the final view.
+    if (host.classList.contains('in-zoom')) words([], language);
+    host.classList.remove('in-zoom');
+    plan(point(), map.getZoom(), 105);
+    paint();
+    refreshLabels(true);
+  }
+  map.on('zoomstart', () => {
+    zooming = true;
+    host.classList.add('in-zoom');
+    onFailure(false);
+  });
+  map.on('move', () => {
+    if (!map.getZoom()) return;
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    paint();
+    if (!flying && performance.now() - lastFetch > 110) {
+      plan(point(), map.getZoom(), 125);
+      refreshLabels();
+    }
+  });
+  map.on('moveend', settle);
   return {
+    warm(center, z, wheel) {
+      flying = true;
+      clearTimeout(fetchTimer);
+      const via = [];
+      if (!wheel && !reduced.matches) {
+        for (let mid = Math.round(z) - 4; mid >= 8 && mid > map.getZoom() + 0.75; mid -= 3) via.unshift(mid);
+      }
+      const start = () => plan(map.project(center, 0), z, 0, via);
+      const delay = 95 - (performance.now() - lastFetch);
+      if (wheel && delay > 0) fetchTimer = setTimeout(start, delay);
+      else start();
+    },
     update(lang) {
       language = lang;
-      redraw();
+      if (!zooming) refreshLabels(true);
     },
     retry() {
-      grid.redraw();
+      failed.clear();
+      settle();
     },
   };
 }

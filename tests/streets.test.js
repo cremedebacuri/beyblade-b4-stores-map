@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { category } from '../src/streets.js';
+import { category } from '../src/painter.js';
 
 test('the street map never draws buildings, house numbers, road labels or general POI', () => {
   for (const z of [7, 10, 12, 13, 14]) {

@@ -3,7 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#101f39" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self' https://tiles.openfreemap.org; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="theme-color" content="#cce6fa" />
     <meta
       name="description"
       content="Find BEYBLADE X B4 stores across Japan. Search by prefecture, shop type or S1, save favorites and get directions."
@@ -11,20 +16,12 @@
     <title>B4ストアマップ · BEYBLADE X Store Map</title>
     <link rel="icon" href="assets/mark.svg" />
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
-    <link rel="preload" as="font" type="font/woff2" href="assets/display.woff2" crossorigin />
     <link rel="stylesheet" href="style.css" />
     <script defer src="vendor/leaflet/leaflet.js"></script>
     <script type="module" src="src/app.js"></script>
   </head>
   <body>
     <main>
-      <header>
-        <button id="brand" aria-label="B4 ストアマップ · BEYBLADE X Store Map">
-          <img src="assets/mark.svg" width="46" height="46" alt="B4" />
-          <span><strong lang="ja">ストアマップ</strong><small lang="en">BEYBLADE X STORE MAP</small></span>
-        </button>
-        <button data-icon="info" id="about" data-label="info"></button>
-      </header>
       <section id="atlas" data-label="map">
         <div id="map"></div>
         <div class="top-tools">
@@ -47,11 +44,6 @@
             <button data-icon="minus" id="minus" data-label="zoomOut"></button>
           </div>
         </div>
-        <div id="legend" class="floating">
-          <span><i class="sample indie"></i><span data-t="indie"></span></span>
-          <span><i class="sample chain"></i><span data-t="chain"></span></span>
-          <span><i class="sample s1" data-icon="trophy"></i><span data-t="s1"></span></span>
-        </div>
         <div id="notice" hidden role="status">
           <span data-t="offline"></span><button id="retry" data-t="retry"></button>
         </div>
@@ -69,60 +61,71 @@
           >
         </div>
       </section>
-      <aside id="directory">
-        <div id="filters">
-          <div class="search-row">
-            <div class="searchbox">
-              <span data-icon="search"></span>
-              <input
-                type="search"
-                id="search"
-                autocomplete="off"
-                maxlength="110"
-                enterkeyhint="search"
-                data-label="search"
-              />
-              <button id="clear-query" data-icon="x" data-label="clearQuery" hidden></button>
+      <div id="panel">
+        <button id="grip" aria-controls="directory" data-label="expand"><i></i></button>
+        <header>
+          <button id="brand" data-label="nation">
+            <small lang="en">BEYBLADE X</small>
+            <strong data-t="title"></strong>
+          </button>
+          <button data-icon="info" id="about" data-label="info"></button>
+          <button id="close-list" aria-controls="directory">
+            <span data-icon="map"></span><span data-t="showMap"></span>
+          </button>
+          <button id="mobile-switch" aria-controls="directory" hidden></button>
+        </header>
+        <aside id="directory">
+          <div id="filters">
+            <div class="search-row">
+              <div class="searchbox">
+                <span data-icon="search"></span>
+                <input
+                  type="search"
+                  id="search"
+                  autocomplete="off"
+                  maxlength="110"
+                  enterkeyhint="search"
+                  data-label="search"
+                />
+                <button id="clear-query" data-icon="x" data-label="clearQuery" hidden></button>
+              </div>
+              <button id="filter-toggle" data-icon="filters" data-label="filters"></button>
             </div>
-            <button id="filter-toggle" data-icon="filters" data-label="filters"></button>
+            <div class="filter-row">
+              <label id="pref-control"
+                ><span data-icon="pin"></span><span id="pref-text"></span><span data-icon="down"></span
+                ><select id="pref" data-label="pref"></select
+              ></label>
+              <button id="s1" class="toggle" aria-pressed="false" data-label="s1Filter">
+                <span data-icon="trophy"></span>S1
+              </button>
+              <button
+                id="favorites"
+                class="toggle"
+                data-icon="save"
+                aria-pressed="false"
+                data-label="saved"
+              ></button>
+            </div>
+            <div id="types">
+              <button data-type="" data-t="all"></button>
+              <button data-type="indie"><i class="sample indie"></i><span data-t="indie"></span></button>
+              <button data-type="chain"><i class="sample chain"></i><span data-t="chain"></span></button>
+            </div>
           </div>
-          <div class="filter-row">
-            <label id="pref-control"
-              ><span data-icon="pin"></span><span id="pref-text"></span><span data-icon="down"></span
-              ><select id="pref" data-label="pref"></select
-            ></label>
-            <button id="s1" class="toggle" aria-pressed="false" data-label="s1Filter">
-              <span data-icon="trophy"></span>S1
-            </button>
-            <button
-              id="favorites"
-              class="toggle"
-              data-icon="save"
-              aria-pressed="false"
-              data-label="saved"
-            ></button>
+          <div id="results">
+            <div class="results-bar">
+              <span role="status" id="count"></span>
+              <button id="reset" hidden><span data-t="reset"></span><span data-icon="x"></span></button>
+              <button id="scope" class="toggle" aria-pressed="false" data-label="inView">
+                <i></i><span data-t="inView"></span>
+              </button>
+            </div>
+            <div id="list"></div>
           </div>
-          <div id="types">
-            <button data-type="" data-t="all"></button>
-            <button data-type="indie"><i class="sample indie"></i><span data-t="indie"></span></button>
-            <button data-type="chain"><i class="sample chain"></i><span data-t="chain"></span></button>
-          </div>
-        </div>
-        <div id="results">
-          <div class="results-bar">
-            <button class="handle" id="expand" data-icon="down" data-label="expand"></button>
-            <span role="status" id="count"></span>
-            <button id="reset" hidden><span data-t="reset"></span><span data-icon="x"></span></button>
-            <button id="scope" class="toggle" aria-pressed="false" data-label="inView">
-              <i></i><span data-t="inView"></span>
-            </button>
-            <button id="close-list" data-icon="x" data-label="close"></button>
-          </div>
-          <div id="list"></div>
-        </div>
-        <div id="detail" hidden></div>
-      </aside>
-      <button id="mobile-switch" aria-controls="directory" hidden></button>
+          <div id="detail" hidden></div>
+        </aside>
+      </div>
       <output id="toast" hidden></output>
       <dialog id="info" aria-labelledby="info-heading">
         <div class="dialog-head">
